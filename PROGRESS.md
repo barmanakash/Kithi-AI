@@ -72,11 +72,11 @@ python -m pytest tests -q
 Tick each one after you have used it with the backend running.
 
 - ☐ Login and Register
-- ☐ Overview (all 12 cards show real numbers, or "-" if something failed to load)
+- ☐ Overview (all 11 cards show real numbers, or "-" if something failed to load)
 - ☐ AI Job Search (discover, add by hand, saved jobs)
 - ☐ Job Matches (ranking, weights editor, re-score)
 - ☐ Company Research
-- ☐ My Resume (upload, candidate profile, Generated tab)
+- ☐ My Resume (upload, candidate profile, Generated documents tab)
 - ☐ Resume Intelligence
 - ☐ AI Career Coach (chat, roadmap, progress, GitHub, memory)
 - ☐ Interview Lab

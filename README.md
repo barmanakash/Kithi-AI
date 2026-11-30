@@ -158,7 +158,7 @@ Frontend: `client\.env` has one setting, `REACT_APP_API_URL` (default `http://lo
 2. **My Resume**: upload a PDF or DOCX, then fill in your candidate profile. The profile is the only source Kithi uses for tailored documents.
 3. **Resume Intelligence**: run the analysis on your resume.
 4. **AI Job Search**: search for a role, or add a job you found yourself. Open a job to see the match evidence.
-5. **My Resume > Generated**: tailor a resume and cover letter for that job.
+5. **My Resume > Generated documents**: tailor a resume and cover letter for that job.
 6. **Applications**: track the job, attach your documents, and run the quality check.
 7. After you apply, mark it **Applied** and confirm you submitted it yourself.
 
