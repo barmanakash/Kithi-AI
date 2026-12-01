@@ -81,6 +81,25 @@ def get_primary_resume(user_id: ObjectId) -> dict | None:
     return resume or db.resumes.find_one({"user_id": user_id}, sort=[("created_at", -1)])
 
 
+def _target_roles(profile: dict, resume: dict | None) -> list[str]:
+    """Roles the candidate is evidently aiming for: headline first, then recent job titles, then titles the
+    resume analysis found. Used to judge whether a job title fits the person."""
+    roles: list[str] = []
+
+    def add(value) -> None:
+        text = " ".join(str(value or "").split())[:80]
+        if text and text.lower() not in {r.lower() for r in roles}:
+            roles.append(text)
+
+    add(profile.get("headline"))
+    for job in (profile.get("experience") or [])[:3]:
+        add(job.get("title"))
+    ai_block = (((resume or {}).get("analysis") or {}).get("ai")) or {}
+    for title in (ai_block.get("job_titles") or [])[:3]:
+        add(title)
+    return roles[:6]
+
+
 def load_candidate_context(user_id: ObjectId, user: dict | None = None) -> dict:
     db = get_db()
     profile = db.candidate_profiles.find_one({"user_id": user_id}) or {}
@@ -132,6 +151,7 @@ def load_candidate_context(user_id: ObjectId, user: dict | None = None) -> dict:
         "employment_preferences": profile.get("employment_preferences", []),
         "has_data": bool(skills or resume_text),
         "completeness": profile_completeness(profile),
+        "target_roles": _target_roles(profile, resume),
     }
 
 

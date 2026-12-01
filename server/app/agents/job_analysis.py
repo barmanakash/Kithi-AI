@@ -3,6 +3,12 @@
 The score is deterministic. Every component reports its weight, its score, a plain-language
 detail and the evidence behind it. Components with no usable data are excluded and the remaining
 weights are re-normalised, so missing information never silently drags a score up or down.
+
+Two rules keep the score honest:
+  * Location and job type alone are never enough. A score needs at least one real measure of fit
+    (skills, role relevance or responsibilities). Without one, no score is shown.
+  * A job whose title has nothing in common with the candidate's roles, and which matches none of
+    their skills, is capped at "weak" however remote or full-time it is.
 """
 import re
 from collections import Counter
@@ -13,24 +19,31 @@ from app.core.prompt_guard import wrap_untrusted
 from app.services.ai_service import AIServiceError, get_ai_service
 from app.services.candidate import education_level
 from app.services.prompts import SYSTEM_BASE
+from app.utils.roles import job_relevance, parse_query
 from app.utils.skills import extract_skills
 
 DEFAULT_WEIGHTS = {
-    "skills": 40,
-    "experience": 20,
-    "responsibilities": 15,
+    "skills": 35,
+    "role": 20,
+    "experience": 15,
+    "responsibilities": 10,
     "education": 5,
-    "location": 10,
-    "preferences": 10,
+    "location": 8,
+    "preferences": 7,
 }
 COMPONENT_LABELS = {
     "skills": "Skills",
+    "role": "Role relevance",
     "experience": "Experience",
     "responsibilities": "Responsibilities",
     "education": "Education",
     "location": "Location",
     "preferences": "Preferences",
 }
+
+# Measures of real fit. Without at least one of these there is no score.
+FIT_COMPONENTS = ("skills", "role", "responsibilities")
+IRRELEVANT_CAP = 30
 
 _OPTIONAL_HINT = re.compile(r"preferred|nice[\s-]to[\s-]have|bonus|\bplus\b|good to have|desirable|added advantage", re.I)
 _YEARS_RE = re.compile(r"(\d{1,2})\+?(?:\s*(?:-|to)\s*\d{1,2})?\s*(?:years?|yrs?)", re.I)
@@ -89,6 +102,34 @@ def _skills_component(job_skills: dict[str, str], cand: dict) -> tuple[dict, lis
         "detail": f"{len(matched)} of {len(job_skills)} skills in the job description are present in your profile or resume.",
         "evidence": [f"{m['skill']} (from your {m['candidate_source']})" for m in matched][:15],
     }, matched, missing
+
+
+def _role_component(job: dict, cand: dict) -> dict:
+    """How well the job title fits the roles in the candidate's own headline, work history and resume."""
+    roles = cand.get("target_roles") or []
+    if not roles:
+        return {"score": None, "detail": "No target role found. Add a headline or work history to your profile.", "evidence": []}
+    title = job.get("title") or ""
+    best, best_role = 0.0, None
+    for role in roles:
+        profile = parse_query(role)
+        if profile.empty:
+            continue
+        score = job_relevance({"title": title}, profile)["score"]
+        if score > best:
+            best, best_role = score, role
+    own_skills = [s for s in extract_skills(title) if s in cand.get("skills", {})]
+    if own_skills and best < 0.6:
+        best, best_role = 0.6, f"your skill {own_skills[0]}"
+    if best_role is None:
+        return {"score": None, "detail": "Your roles could not be compared with this title.", "evidence": []}
+    if best >= 0.7:
+        detail = f"The job title closely matches your background ({best_role})."
+    elif best >= 0.4:
+        detail = f"The job title partly matches your background ({best_role})."
+    else:
+        detail = f"The job title has little in common with your roles ({', '.join(roles[:3])})."
+    return {"score": best, "detail": detail, "evidence": [f"Job title: {title}", f"Closest of your roles: {best_role}"]}
 
 
 def _experience_component(job_text: str, cand: dict) -> dict:
@@ -188,6 +229,7 @@ def score_job(job: dict, cand: dict, weights: dict | None = None) -> dict:
     skills_comp, matched, missing = _skills_component(job_skills, cand)
     raw = {
         "skills": skills_comp,
+        "role": _role_component(job, cand),
         "experience": _experience_component(job_text, cand),
         "responsibilities": _responsibilities_component(job_text, cand),
         "education": _education_component(job_text, cand),
@@ -205,14 +247,23 @@ def score_job(job: dict, cand: dict, weights: dict | None = None) -> dict:
             weighted_sum += weight * comp["score"]
             available_weight += weight
 
-    if available_weight == 0:
-        score, notes = None, ["Not enough data to calculate a score. Upload a resume or complete your profile."]
+    fit_evidence = any(raw[key]["score"] is not None for key in FIT_COMPONENTS)
+    if available_weight == 0 or not fit_evidence:
+        score = None
+        notes = [
+            "Not enough data to calculate a score. The job lists no recognisable skills or role details to compare, "
+            "or your profile and resume have nothing to compare them with. Location and job type alone are not enough."
+        ]
     else:
         score = round(100 * weighted_sum / available_weight)
         notes = []
         excluded = [c["label"] for c in components if c["score"] is None]
         if excluded:
             notes.append("Excluded from the score (no usable data): " + ", ".join(excluded))
+        role_score, skills_score = raw["role"]["score"], raw["skills"]["score"]
+        if role_score is not None and role_score < 0.15 and (skills_score is None or skills_score < 0.25) and score > IRRELEVANT_CAP:
+            notes.append(f"Capped at {IRRELEVANT_CAP}: the job title has little in common with your roles and none of your skills match.")
+            score = IRRELEVANT_CAP
 
     return {
         "score": score,

@@ -70,7 +70,7 @@ def create_job(body: JobIn, request: Request, user: dict = Depends(get_current_u
 
 @router.post("/discover")
 def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_current_user)):
-    found, errors = discover(
+    found, errors, stats = discover(
         body.query.strip(),
         (body.location or "").strip() or None,
         body.limit,
@@ -119,6 +119,10 @@ def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_c
         "errors": errors,
         "at_capacity": at_capacity,
         "scored": cand["has_data"],
+        "hidden": stats["hidden"],
+        "considered": stats["considered"],
+        "too_generic": stats["too_generic"],
+        "searched_for": stats["searched_for"],
         "items": items,
     }
 

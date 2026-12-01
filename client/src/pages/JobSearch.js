@@ -116,11 +116,32 @@ function DiscoverTab({ onOpen, results, setResults }) {
 
       {results && (
         <>
-          <Alert severity={results.found ? "success" : "info"} sx={{ mb: 2 }}>
-            Found {results.found} job(s): {results.saved} new, {results.duplicates} already saved.
-            {!results.scored && " Add a resume or fill in your profile to see match scores."}
-            {results.at_capacity && " Your saved-jobs limit was reached, so some results were not saved."}
-          </Alert>
+          {results.too_generic ? (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              That search has no job title or skill in it. Try something like "react developer", "data analyst" or "registered nurse".
+            </Alert>
+          ) : (
+            <>
+              <Alert severity={results.found ? "success" : "info"} sx={{ mb: 2 }}>
+                {results.found
+                  ? `Found ${results.found} relevant job(s): ${results.saved} new, ${results.duplicates} already saved.`
+                  : "No relevant jobs were found for this search on the selected sources."}
+                {results.hidden > 0 && ` ${results.hidden} unrelated listing(s) were hidden.`}
+                {!results.scored && " Add a resume or fill in your profile to see match scores."}
+                {results.at_capacity && " Your saved-jobs limit was reached, so some results were not saved."}
+              </Alert>
+              {(results.searched_for?.skills?.length > 0 || results.searched_for?.role?.length > 0) && (
+                <Typography variant="caption" color="text.secondary" sx={{ display: "block", mb: 2 }}>
+                  Searched for: {[...results.searched_for.skills, ...results.searched_for.role].join(" / ")}
+                </Typography>
+              )}
+              {!results.found && (
+                <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
+                  Try a shorter job title, remove the location, or search a related role. These two boards are small and mostly list remote or European jobs, so for other markets use Add job to save a posting you found elsewhere.
+                </Alert>
+              )}
+            </>
+          )}
           {errorEntries.map(([name, message]) => (
             <Alert key={name} severity="warning" sx={{ mb: 2 }}>
               {SOURCE_LABELS[name] || name} could not be reached ({message}). Results from the other source are shown.

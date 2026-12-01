@@ -35,6 +35,7 @@ class MatchWeightsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     skills: float = Field(default=DEFAULT_WEIGHTS["skills"], ge=0, le=100)
+    role: float = Field(default=DEFAULT_WEIGHTS["role"], ge=0, le=100)
     experience: float = Field(default=DEFAULT_WEIGHTS["experience"], ge=0, le=100)
     responsibilities: float = Field(default=DEFAULT_WEIGHTS["responsibilities"], ge=0, le=100)
     education: float = Field(default=DEFAULT_WEIGHTS["education"], ge=0, le=100)

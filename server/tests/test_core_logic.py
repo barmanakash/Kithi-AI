@@ -302,14 +302,15 @@ def test_weights_decide_how_much_each_factor_counts():
     j = job(location="Delhi")
     c = cand(skills={"Python": "p", "Django": "p", "MongoDB": "p"}, preferred_locations=["Pune"])
     assert comp(score_job(j, c), "location")["score"] == 0.0
-    assert score_job(j, c)["score"] == 80                                    # (40*1 + 10*0) / 50
-    assert score_job(j, c, {"location": 40})["score"] == 50                  # (40*1 + 40*0) / 80
+    assert score_job(j, c)["score"] == 81                                    # (35*1 + 8*0) / 43
+    assert score_job(j, c, {"location": 40})["score"] == 47                  # (35*1 + 40*0) / 75
     assert score_job(j, c, {"location": 0})["score"] == 100                  # location ignored
 
 
 def test_default_weights_are_unchanged_by_custom_ones():
     score_job(job(), cand(skills={"Python": "p"}), {"skills": 1})
-    assert DEFAULT_WEIGHTS["skills"] == 40
+    assert DEFAULT_WEIGHTS["skills"] == 35
+    assert sum(DEFAULT_WEIGHTS.values()) == 100 and "role" in DEFAULT_WEIGHTS
 
 
 def test_experience_is_compared_with_what_the_job_asks():

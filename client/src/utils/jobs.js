@@ -30,6 +30,7 @@ export const INJECTION_LABELS = {
 
 export const WEIGHT_HELP = {
   skills: "How many of the job's required skills you have",
+  role: "How closely the job title matches the roles in your headline, work history and resume",
   experience: "Years of experience compared with what the job asks",
   responsibilities: "Overlap between the job's key terms and your experience",
   education: "Degree level compared with what the job mentions",
