@@ -113,6 +113,18 @@ def test_the_text_used_for_matching_combines_profile_and_resume_text(memdb):
     assert ctx["location"] == "Pune" and ctx["preferred_locations"] == ["Pune", "Remote"]
 
 
+def test_target_roles_come_from_the_headline_recent_job_titles_and_the_resume_analysis(memdb):
+    uid = new_user(memdb)
+    assert load_candidate_context(uid)["target_roles"] == []
+    add_profile(
+        memdb, uid, headline="Frontend Developer",
+        experience=[{"title": "Frontend Developer"}, {"title": "UI Engineer"}, {"title": "Intern"}, {"title": "Fourth Job"}],
+    )
+    add_resume(memdb, uid, "cv", primary=True, analysis={"ai": {"job_titles": ["React Developer", "ui engineer"]}})
+    # headline first; only the first three jobs; duplicates ignored whatever their letter case
+    assert load_candidate_context(uid)["target_roles"] == ["Frontend Developer", "UI Engineer", "Intern", "React Developer"]
+
+
 def test_a_resume_alone_is_enough_to_count_as_having_data(memdb):
     uid = new_user(memdb)
     add_resume(memdb, uid, "Some resume text", primary=True)
