@@ -33,6 +33,11 @@ class Settings(BaseSettings):
     upload_dir: str = "uploads"
     max_upload_mb: int = 5
 
+    # Adzuna job search API (free key from https://developer.adzuna.com). Leave empty to disable.
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    adzuna_country: str = "in"
+
     @field_validator("jwt_secret_key")
     @classmethod
     def _validate_secret(cls, value: str) -> str:
