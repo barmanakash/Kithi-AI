@@ -56,7 +56,7 @@ function DiscoverTab({ onOpen, results, setResults }) {
 
   const companies = parseCompanies(companiesText);
   const useCompanies = sources.includes("company");
-  const canSearch = query.trim().length >= 2 && sources.length > 0 && (!useCompanies || companies.length > 0);
+  const canSearch = query.trim().length >= 2 && sources.length > 0;
 
   const toggle = (name) =>
     setSources((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
@@ -64,6 +64,15 @@ function DiscoverTab({ onOpen, results, setResults }) {
   const search = async (event) => {
     event.preventDefault();
     if (!canSearch) return;
+    // The company source needs names. Without any, skip just that source instead of blocking the search.
+    const activeSources = sources.filter((s) => s !== "company" || companies.length > 0);
+    if (!activeSources.length) {
+      toast.info("Type at least one company name, or tick another source.");
+      return;
+    }
+    if (activeSources.length < sources.length) {
+      toast.info("Company career pages were skipped because no company names were entered.");
+    }
     setError("");
     setLoading(true);
     try {
@@ -76,8 +85,8 @@ function DiscoverTab({ onOpen, results, setResults }) {
         query: query.trim(),
         location: location.trim() || null,
         limit,
-        sources,
-        companies: useCompanies ? companies : [],
+        sources: activeSources,
+        companies: activeSources.includes("company") ? companies : [],
       });
       setResults(res);
       if (!res.found) toast.info("No jobs matched that search.");
@@ -139,8 +148,11 @@ function DiscoverTab({ onOpen, results, setResults }) {
                 placeholder="e.g. Razorpay, Postman, Groww, lever:cred"
                 value={companiesText}
                 onChange={(e) => setCompaniesText(e.target.value)}
-                error={companies.length === 0}
-                helperText="Reads each company's own public careers feed. Works for companies that publish through Greenhouse, Lever or Ashby. Prefix a name (for example lever:cred) if the guess fails."
+                helperText={
+                  companies.length === 0
+                    ? "Optional. Type company names to also read their own careers pages, or leave this empty and that source is skipped."
+                    : "Reads each company's own public careers feed. Works for companies that publish through Greenhouse, Lever or Ashby. Prefix a name (for example lever:cred) if the guess fails."
+                }
                 inputProps={{ maxLength: 600 }}
               />
             )}

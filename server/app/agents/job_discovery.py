@@ -206,7 +206,7 @@ def _adzuna_request(country: str, app_id: str, app_key: str, term: str, where: s
 def fetch_adzuna(profile, location=None, **_) -> list[dict]:
     settings = get_settings()
     if not (settings.adzuna_app_id and settings.adzuna_app_key):
-        raise SourceNotConfigured("not set up: add ADZUNA_APP_ID and ADZUNA_APP_KEY to server/.env (free key at developer.adzuna.com)")
+        raise SourceNotConfigured("not set up: add ADZUNA_APP_ID and ADZUNA_APP_KEY to server/.env, then restart the server. Get a free key at developer.adzuna.com")
     country = (settings.adzuna_country or "in").lower()
     where = None if (location or "").strip().lower() in _COUNTRY_NAMES else ((location or "").strip() or None)
     jobs: dict[str, dict] = {}
