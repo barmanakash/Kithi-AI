@@ -170,6 +170,14 @@ def _mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
+def _head_weighted(credits: list[float]) -> float:
+    """Credit for the field-defining words of a role. The last word names the field ("nurse" in
+    "registered nurse"); earlier words only narrow it, so matching the field alone is a close match."""
+    if len(credits) == 1:
+        return credits[0]
+    return 0.7 * credits[-1] + 0.3 * _mean(credits[:-1])
+
+
 def job_relevance(job: dict, profile: QueryProfile) -> dict:
     """How well a job matches a parsed search. Returns {score 0-1, role, skills, reasons}."""
     if profile.empty:
@@ -189,8 +197,7 @@ def job_relevance(job: dict, profile: QueryProfile) -> dict:
             if credit == _IN_TITLE:
                 reasons.append(f"title mentions '{key}'")
         if profile.specific:
-            frac = _mean(specific)
-            frac = frac ** 2 if len(specific) > 1 else frac   # matching only part of a multi-word field counts for little
+            frac = _head_weighted(specific)
             role = 0.75 * frac + 0.25 * _mean(generic) if profile.generic else frac
         else:
             role = _mean(generic)
@@ -201,13 +208,22 @@ def job_relevance(job: dict, profile: QueryProfile) -> dict:
         credits = []
         for skill in profile.skills:
             credit = _IN_TITLE if skill in found_title else _IN_TAGS if skill in found_tags else _IN_BODY if skill in found_body else 0.0
+            related = False
+            group = normalize(skill.lower())
+            if credit < _IN_TAGS and group in _SYNONYM_GROUPS:
+                # A skill that is also a field (DevOps) is matched by its related titles (Site Reliability Engineer).
+                # Only titles and tags count: related words in a long description prove very little.
+                by_name = _credit(group, title, tags, set())
+                if by_name > credit:
+                    credit, related = by_name, True
             credits.append(credit)
             if credit >= _IN_TAGS:
-                reasons.append(f"{skill} appears in the {'title' if credit == _IN_TITLE else 'tags'}")
+                where = "title" if credit == _IN_TITLE else "tags"
+                reasons.append(f"a {skill}-related term appears in the {where}" if related else f"{skill} appears in the {where}")
         skills_frac = _mean(credits)
 
     if role is not None and skills_frac is not None:
-        score = 0.6 * role + 0.4 * skills_frac
+        score = 0.5 * role + 0.5 * skills_frac     # a skill the person typed counts as much as the role words
     elif role is not None:
         score = role
     else:

@@ -16,6 +16,8 @@ export const MATCH_LABELS = {
 export const SOURCE_LABELS = {
   remotive: "Remotive",
   arbeitnow: "Arbeitnow",
+  adzuna: "Adzuna",
+  company: "Company career pages",
   manual: "Added manually",
 };
 

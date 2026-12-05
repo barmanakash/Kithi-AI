@@ -29,32 +29,55 @@ import { jobsApi } from "../services/endpoints";
 import { errorMessage } from "../utils/format";
 import { SOURCE_LABELS } from "../utils/jobs";
 
-const SOURCES = ["remotive", "arbeitnow"];
+const SOURCES = ["remotive", "arbeitnow", "adzuna", "company"];
+const DEFAULT_SOURCES = ["remotive", "arbeitnow", "adzuna"];
 const PAGE = 25;
+const COMPANIES_KEY = "kithi.companies";
+
+const readSavedCompanies = () => {
+  try {
+    return window.localStorage.getItem(COMPANIES_KEY) || "";
+  } catch {
+    return "";
+  }
+};
+
+const parseCompanies = (text) => [...new Set(text.split(/[,\n]/).map((c) => c.trim()).filter(Boolean))].slice(0, 15);
 
 function DiscoverTab({ onOpen, results, setResults }) {
   const toast = useToast();
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("");
   const [limit, setLimit] = useState(15);
-  const [sources, setSources] = useState(SOURCES);
+  const [sources, setSources] = useState(DEFAULT_SOURCES);
+  const [companiesText, setCompaniesText] = useState(readSavedCompanies);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+
+  const companies = parseCompanies(companiesText);
+  const useCompanies = sources.includes("company");
+  const canSearch = query.trim().length >= 2 && sources.length > 0 && (!useCompanies || companies.length > 0);
 
   const toggle = (name) =>
     setSources((s) => (s.includes(name) ? s.filter((x) => x !== name) : [...s, name]));
 
   const search = async (event) => {
     event.preventDefault();
-    if (query.trim().length < 2 || !sources.length) return;
+    if (!canSearch) return;
     setError("");
     setLoading(true);
+    try {
+      window.localStorage.setItem(COMPANIES_KEY, companiesText);
+    } catch {
+      /* remembering the list is a convenience only */
+    }
     try {
       const res = await jobsApi.discover({
         query: query.trim(),
         location: location.trim() || null,
         limit,
         sources,
+        companies: useCompanies ? companies : [],
       });
       setResults(res);
       if (!res.found) toast.info("No jobs matched that search.");
@@ -91,13 +114,13 @@ function DiscoverTab({ onOpen, results, setResults }) {
                   </MenuItem>
                 ))}
               </TextField>
-              <Button type="submit" variant="contained" disabled={loading || query.trim().length < 2 || !sources.length} sx={{ minWidth: 120, height: 40 }}>
+              <Button type="submit" variant="contained" disabled={loading || !canSearch} sx={{ minWidth: 120, height: 40 }}>
                 {loading ? "Searching..." : "Search"}
               </Button>
             </Stack>
             <Stack direction="row" spacing={2} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
               <Typography variant="caption" color="text.secondary">
-                Permitted sources:
+                Sources:
               </Typography>
               {SOURCES.map((name) => (
                 <FormControlLabel
@@ -107,6 +130,20 @@ function DiscoverTab({ onOpen, results, setResults }) {
                 />
               ))}
             </Stack>
+            {useCompanies && (
+              <TextField
+                size="small"
+                fullWidth
+                sx={{ mt: 1 }}
+                label="Companies to check (comma-separated)"
+                placeholder="e.g. Razorpay, Postman, Groww, lever:cred"
+                value={companiesText}
+                onChange={(e) => setCompaniesText(e.target.value)}
+                error={companies.length === 0}
+                helperText="Reads each company's own public careers feed. Works for companies that publish through Greenhouse, Lever or Ashby. Prefix a name (for example lever:cred) if the guess fails."
+                inputProps={{ maxLength: 600 }}
+              />
+            )}
             {loading && <LinearProgress sx={{ mt: 1 }} />}
           </form>
         </CardContent>
@@ -137,14 +174,14 @@ function DiscoverTab({ onOpen, results, setResults }) {
               )}
               {!results.found && (
                 <Alert severity="info" variant="outlined" sx={{ mb: 2 }}>
-                  Try a shorter job title, remove the location, or search a related role. These two boards are small and mostly list remote or European jobs, so for other markets use Add job to save a posting you found elsewhere.
+                  Try a shorter job title, remove the location, or search a related role. Naukri and LinkedIn do not allow automated access, so use Add job to save a posting you found there. Adding company names in the Sources row also checks their own careers pages.
                 </Alert>
               )}
             </>
           )}
           {errorEntries.map(([name, message]) => (
             <Alert key={name} severity="warning" sx={{ mb: 2 }}>
-              {SOURCE_LABELS[name] || name} could not be reached ({message}). Results from the other source are shown.
+              {SOURCE_LABELS[name] || name} {name === "adzuna" || name === "company" ? "needs attention" : "could not be reached"} ({message}). Results from the other sources are shown.
             </Alert>
           ))}
           <Stack spacing={2}>

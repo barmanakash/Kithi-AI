@@ -110,16 +110,16 @@ def _role_component(job: dict, cand: dict) -> dict:
     if not roles:
         return {"score": None, "detail": "No target role found. Add a headline or work history to your profile.", "evidence": []}
     title = job.get("title") or ""
-    best, best_role = 0.0, None
+    best, best_role = None, None
     for role in roles:
         profile = parse_query(role)
         if profile.empty:
             continue
         score = job_relevance({"title": title}, profile)["score"]
-        if score > best:
+        if best is None or score > best:          # a score of 0.0 is a real result: nothing in common
             best, best_role = score, role
     own_skills = [s for s in extract_skills(title) if s in cand.get("skills", {})]
-    if own_skills and best < 0.6:
+    if own_skills and (best is None or best < 0.6):
         best, best_role = 0.6, f"your skill {own_skills[0]}"
     if best_role is None:
         return {"score": None, "detail": "Your roles could not be compared with this title.", "evidence": []}

@@ -1,10 +1,12 @@
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_validator, model_validator
 
 from app.agents.job_analysis import DEFAULT_WEIGHTS
 
-JobSource = Literal["remotive", "arbeitnow"]
+JobSource = Literal["remotive", "arbeitnow", "adzuna", "company"]
+_COMPANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&'_:-]{1,59}$")
 
 
 class JobIn(BaseModel):
@@ -28,7 +30,28 @@ class DiscoverIn(BaseModel):
     query: str = Field(min_length=2, max_length=100)
     location: str | None = Field(default=None, max_length=100)
     limit: int = Field(default=15, ge=1, le=30)
-    sources: list[JobSource] = Field(default_factory=lambda: ["remotive", "arbeitnow"], min_length=1, max_length=2)
+    sources: list[JobSource] = Field(default_factory=lambda: ["remotive", "arbeitnow"], min_length=1, max_length=4)
+    companies: list[str] = Field(default_factory=list, max_length=15)
+
+    @field_validator("sources")
+    @classmethod
+    def _no_duplicate_sources(cls, value: list[str]) -> list[str]:
+        return list(dict.fromkeys(value))
+
+    @field_validator("companies")
+    @classmethod
+    def _clean_companies(cls, value: list[str]) -> list[str]:
+        cleaned = list(dict.fromkeys(name.strip() for name in value if name.strip()))
+        for name in cleaned:
+            if not _COMPANY_NAME.match(name):
+                raise ValueError("Company names can use letters, numbers, spaces and . & ' _ - only (2 to 60 characters)")
+        return cleaned
+
+    @model_validator(mode="after")
+    def _company_source_needs_names(self):
+        if "company" in self.sources and not self.companies:
+            raise ValueError("Add at least one company name to search company career pages")
+        return self
 
 
 class MatchWeightsIn(BaseModel):

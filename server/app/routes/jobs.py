@@ -75,6 +75,7 @@ def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_c
         (body.location or "").strip() or None,
         body.limit,
         list(dict.fromkeys(body.sources)),
+        companies=body.companies,
     )
     cand = load_candidate_context(user["_id"], user)
     saved = duplicates = 0

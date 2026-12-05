@@ -1,7 +1,9 @@
 """Job Discovery Agent.
 
-Only fetches from an explicit allow-list of public job-board APIs that publish listings for reuse.
-Users cannot point it at arbitrary URLs. Source failures are reported, never hidden.
+Only fetches from an explicit allow-list: public job-board APIs that publish listings for reuse
+(Remotive, Arbeitnow, Adzuna) and the public careers feeds of Greenhouse, Lever and Ashby. Users
+never supply a URL, only a company name that is reduced to a safe slug on those three fixed hosts.
+Source failures are reported, never hidden.
 
 How a search works:
   1. The query is understood, not passed through: "Reactjs Frontend Developer" becomes the skill
@@ -29,7 +31,7 @@ HEADERS = {"User-Agent": "KithiAI/0.1 (local career assistant)", "Accept": "appl
 TIMEOUT = httpx.Timeout(15.0, connect=5.0)
 
 CACHE_TTL_SECONDS = 1800      # keep results for 30 minutes to go easy on the job boards
-CACHE_MAX_ENTRIES = 64
+CACHE_MAX_ENTRIES = 256       # company searches use up to three entries per company
 REMOTIVE_FETCH = 100          # fetch a wide batch and rank it locally
 ARBEITNOW_PAGES = 2
 _ANYWHERE = ("worldwide", "anywhere", "global", "international")
@@ -131,14 +133,19 @@ def _arbeitnow_page(page: int) -> list[dict]:
 def fetch_arbeitnow(profile, **_) -> list[dict]:
     """Arbeitnow has no search option, so a few recent pages are fetched once and filtered locally."""
     jobs: list[dict] = []
+    seen: set[str] = set()
     for page in range(1, ARBEITNOW_PAGES + 1):
         try:
-            jobs.extend(_cached(("arbeitnow", page), lambda p=page: _arbeitnow_page(p)))
+            batch = _cached(("arbeitnow", page), lambda p=page: _arbeitnow_page(p))
         except httpx.HTTPError:
             if page == 1:
                 raise                      # nothing at all: report the source as unavailable
             logger.warning("Arbeitnow page %s failed; using the pages already fetched", page)
             break
+        for job in batch:                  # pages can overlap when new listings arrive between requests
+            if job["source_id"] not in seen:
+                seen.add(job["source_id"])
+                jobs.append(job)
     return jobs
 
 
@@ -156,7 +163,7 @@ class SourceNotConfigured(Exception):
 # Adzuna is a licensed job-search API with an India index. It needs a free key (see .env.example).
 ADZUNA_RESULTS = 50
 _CURRENCY = {"in": "INR ", "gb": "GBP ", "us": "USD ", "au": "AUD ", "ca": "CAD ", "sg": "SGD "}
-_COUNTRY_NAMES = {"india", "in"}
+_COUNTRY_NAMES = {"india"}
 
 
 def _adzuna_salary(item: dict, country: str) -> str | None:
@@ -199,7 +206,7 @@ def _adzuna_request(country: str, app_id: str, app_key: str, term: str, where: s
 def fetch_adzuna(profile, location=None, **_) -> list[dict]:
     settings = get_settings()
     if not (settings.adzuna_app_id and settings.adzuna_app_key):
-        raise SourceNotConfigured("not set up: add ADZUNA_APP_ID and ADZUNA_APP_KEY to server\\.env (free key at developer.adzuna.com)")
+        raise SourceNotConfigured("not set up: add ADZUNA_APP_ID and ADZUNA_APP_KEY to server/.env (free key at developer.adzuna.com)")
     country = (settings.adzuna_country or "in").lower()
     where = None if (location or "").strip().lower() in _COUNTRY_NAMES else ((location or "").strip() or None)
     jobs: dict[str, dict] = {}
@@ -372,7 +379,7 @@ SOURCES.update({"remotive": fetch_remotive, "arbeitnow": fetch_arbeitnow, "adzun
 
 
 # ---------------------------------------------------------------------- shared
-_INDIA = {"india", "in"}
+_INDIA = {"india"}
 _INDIA_PLACES = (
     "india", "bengaluru", "bangalore", "mumbai", "delhi", "gurgaon", "gurugram", "noida", "hyderabad", "pune", "chennai",
     "kolkata", "ahmedabad", "jaipur", "kochi", "cochin", "indore", "chandigarh", "coimbatore", "thiruvananthapuram",
