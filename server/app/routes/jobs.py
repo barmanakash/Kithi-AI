@@ -76,6 +76,7 @@ def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_c
         body.limit,
         list(dict.fromkeys(body.sources)),
         companies=body.companies,
+        page=body.page,
     )
     cand = load_candidate_context(user["_id"], user)
     saved = duplicates = 0
@@ -108,7 +109,7 @@ def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_c
         user["_id"],
         "job_discovery",
         "failed" if all_failed else ("partial" if errors else "completed"),
-        f"query='{body.query[:60]}' found={len(found)} saved={saved} duplicates={duplicates}",
+        f"query='{body.query[:60]}' page={body.page} found={len(found)} saved={saved} duplicates={duplicates}",
         {"errors": errors},
     )
     log_activity(user["_id"], "jobs.discover", {"query": body.query[:100], "found": len(found), "saved": saved}, request)
@@ -123,6 +124,8 @@ def discover_jobs(body: DiscoverIn, request: Request, user: dict = Depends(get_c
         "hidden": stats["hidden"],
         "considered": stats["considered"],
         "too_generic": stats["too_generic"],
+        "page": stats["page"],
+        "has_more": stats["has_more"] and not at_capacity,
         "searched_for": stats["searched_for"],
         "items": items,
     }

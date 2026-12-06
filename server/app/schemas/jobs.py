@@ -5,7 +5,7 @@ from pydantic import BaseModel, ConfigDict, EmailStr, Field, HttpUrl, field_vali
 
 from app.agents.job_analysis import DEFAULT_WEIGHTS
 
-JobSource = Literal["remotive", "arbeitnow", "adzuna", "company"]
+JobSource = Literal["remotive", "arbeitnow", "adzuna", "jsearch", "mnc", "company"]
 _COMPANY_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 .&'_:-]{1,59}$")
 
 
@@ -30,8 +30,9 @@ class DiscoverIn(BaseModel):
     query: str = Field(min_length=2, max_length=100)
     location: str | None = Field(default=None, max_length=100)
     limit: int = Field(default=15, ge=1, le=30)
-    sources: list[JobSource] = Field(default_factory=lambda: ["remotive", "arbeitnow"], min_length=1, max_length=4)
+    sources: list[JobSource] = Field(default_factory=lambda: ["remotive", "arbeitnow"], min_length=1, max_length=6)
     companies: list[str] = Field(default_factory=list, max_length=15)
+    page: int = Field(default=1, ge=1, le=10)
 
     @field_validator("sources")
     @classmethod

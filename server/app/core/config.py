@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     adzuna_app_id: str = ""
     adzuna_app_key: str = ""
     adzuna_country: str = "in"
+    # Countries searched together when no place is typed (worldwide search). Comma-separated Adzuna country codes.
+    adzuna_global_countries: str = "in,us,gb,ca,au,de,sg,nl"
+
+    # JSearch (Google for Jobs listings, including LinkedIn) through RapidAPI. Leave empty to disable.
+    rapidapi_key: str = ""
+    jsearch_country: str = "in"
 
     @field_validator("jwt_secret_key")
     @classmethod

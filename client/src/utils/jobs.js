@@ -17,6 +17,8 @@ export const SOURCE_LABELS = {
   remotive: "Remotive",
   arbeitnow: "Arbeitnow",
   adzuna: "Adzuna",
+  jsearch: "JSearch (Google Jobs, LinkedIn)",
+  mnc: "MNC career pages",
   company: "Company career pages",
   manual: "Added manually",
 };

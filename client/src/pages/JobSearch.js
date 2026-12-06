@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Alert,
   Box,
@@ -20,6 +20,7 @@ import {
 import AddIcon from "@mui/icons-material/Add";
 import SearchIcon from "@mui/icons-material/Search";
 import PageHeader from "../components/PageHeader";
+import InfiniteScrollTrigger from "../components/InfiniteScrollTrigger";
 import JobCard from "../components/jobs/JobCard";
 import JobDetailDialog from "../components/jobs/JobDetailDialog";
 import AddJobDialog from "../components/jobs/AddJobDialog";
@@ -29,9 +30,11 @@ import { jobsApi } from "../services/endpoints";
 import { errorMessage } from "../utils/format";
 import { SOURCE_LABELS } from "../utils/jobs";
 
-const SOURCES = ["remotive", "arbeitnow", "adzuna", "company"];
-const DEFAULT_SOURCES = ["remotive", "arbeitnow", "adzuna"];
+const SOURCES = ["remotive", "arbeitnow", "adzuna", "jsearch", "mnc", "company"];
+const DEFAULT_SOURCES = ["remotive", "arbeitnow", "adzuna", "jsearch", "mnc"];
+const NEEDS_SETUP = ["adzuna", "jsearch", "company"];
 const PAGE = 25;
+const MAX_PAGES = 10;          // same limit as the server
 const COMPANIES_KEY = "kithi.companies";
 
 const readSavedCompanies = () => {
@@ -44,6 +47,24 @@ const readSavedCompanies = () => {
 
 const parseCompanies = (text) => [...new Set(text.split(/[,\n]/).map((c) => c.trim()).filter(Boolean))].slice(0, 15);
 
+// Add a newly fetched page of results to the ones already on screen, without repeating any job.
+const mergePage = (old, next) => {
+  const known = new Set(old.items.map((j) => j.id));
+  return {
+    ...old,
+    items: [...old.items, ...next.items.filter((j) => !known.has(j.id))],
+    found: old.found + next.found,
+    saved: old.saved + next.saved,
+    duplicates: old.duplicates + next.duplicates,
+    hidden: old.hidden + next.hidden,
+    considered: old.considered + next.considered,
+    errors: { ...old.errors, ...next.errors },
+    at_capacity: old.at_capacity || next.at_capacity,
+    page: next.page,
+    has_more: next.has_more,
+  };
+};
+
 function DiscoverTab({ onOpen, results, setResults }) {
   const toast = useToast();
   const [query, setQuery] = useState("");
@@ -53,6 +74,26 @@ function DiscoverTab({ onOpen, results, setResults }) {
   const [companiesText, setCompaniesText] = useState(readSavedCompanies);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [moreError, setMoreError] = useState("");
+  const lastSearch = useRef(null);      // what the jobs on screen were searched with
+  const searchId = useRef(0);           // lets a late reply from an older search be ignored
+
+  // Scrolling to the bottom asks the job sources for their next page of results.
+  const loadNextPage = async () => {
+    if (!lastSearch.current || !results || loadingMore) return;
+    const id = searchId.current;
+    setLoadingMore(true);
+    setMoreError("");
+    try {
+      const res = await jobsApi.discover({ ...lastSearch.current, page: results.page + 1 });
+      if (id === searchId.current) setResults((r) => mergePage(r, res));
+    } catch (err) {
+      if (id === searchId.current) setMoreError(errorMessage(err, "Could not load more jobs"));
+    } finally {
+      if (id === searchId.current) setLoadingMore(false);
+    }
+  };
 
   const companies = parseCompanies(companiesText);
   const useCompanies = sources.includes("company");
@@ -73,6 +114,9 @@ function DiscoverTab({ onOpen, results, setResults }) {
     if (activeSources.length < sources.length) {
       toast.info("Company career pages were skipped because no company names were entered.");
     }
+    searchId.current += 1;            // any page still loading for the previous search is now ignored
+    setLoadingMore(false);
+    setMoreError("");
     setError("");
     setLoading(true);
     try {
@@ -81,13 +125,15 @@ function DiscoverTab({ onOpen, results, setResults }) {
       /* remembering the list is a convenience only */
     }
     try {
-      const res = await jobsApi.discover({
+      const params = {
         query: query.trim(),
         location: location.trim() || null,
         limit,
         sources: activeSources,
         companies: activeSources.includes("company") ? companies : [],
-      });
+      };
+      const res = await jobsApi.discover(params);
+      lastSearch.current = params;
       setResults(res);
       if (!res.found) toast.info("No jobs matched that search.");
     } catch (err) {
@@ -193,7 +239,7 @@ function DiscoverTab({ onOpen, results, setResults }) {
           )}
           {errorEntries.map(([name, message]) => (
             <Alert key={name} severity="warning" sx={{ mb: 2 }}>
-              {SOURCE_LABELS[name] || name} {name === "adzuna" || name === "company" ? "needs attention" : "could not be reached"} ({message}). Results from the other sources are shown.
+              {SOURCE_LABELS[name] || name} {NEEDS_SETUP.includes(name) ? "needs attention" : "could not be reached"} ({message}). Results from the other sources are shown.
             </Alert>
           ))}
           <Stack spacing={2}>
@@ -201,6 +247,24 @@ function DiscoverTab({ onOpen, results, setResults }) {
               <JobCard key={job.id} job={job} onOpen={onOpen} />
             ))}
           </Stack>
+          {moreError && (
+            <Alert severity="warning" sx={{ mt: 2 }} action={<Button color="inherit" size="small" onClick={loadNextPage}>Retry</Button>}>
+              {moreError}
+            </Alert>
+          )}
+          <InfiniteScrollTrigger
+            hasMore={Boolean(results.has_more) && !moreError && results.page < MAX_PAGES}
+            loading={loadingMore}
+            onLoadMore={loadNextPage}
+            loadingLabel="Loading more jobs..."
+            endMessage={
+              results.items.length === 0
+                ? null
+                : results.has_more && results.page >= MAX_PAGES
+                  ? `Reached the limit of ${MAX_PAGES} pages for one search. Narrow the search to see different jobs.`
+                  : `That is all the jobs found for this search (${results.items.length}).`
+            }
+          />
         </>
       )}
 
@@ -262,13 +326,13 @@ function SavedTab({ onOpen, refreshKey }) {
               <JobCard key={job.id} job={job} onOpen={onOpen} />
             ))}
           </Stack>
-          {data && items.length < data.total && (
-            <Box sx={{ textAlign: "center", mt: 3 }}>
-              <Button onClick={() => setLimit((l) => l + PAGE)} disabled={loading}>
-                Show more
-              </Button>
-            </Box>
-          )}
+          <InfiniteScrollTrigger
+            hasMore={Boolean(data) && !error && items.length < data.total}
+            loading={loading && Boolean(data)}
+            onLoadMore={() => setLimit((l) => l + PAGE)}
+            loadingLabel="Loading more jobs..."
+            endMessage={data && data.total > PAGE ? `That is all ${data.total} saved jobs.` : null}
+          />
         </>
       )}
     </Box>

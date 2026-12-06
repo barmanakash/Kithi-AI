@@ -18,6 +18,7 @@ import logging
 import re
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -130,17 +131,19 @@ def _arbeitnow_page(page: int) -> list[dict]:
     return jobs
 
 
-def fetch_arbeitnow(profile, **_) -> list[dict]:
-    """Arbeitnow has no search option, so a few recent pages are fetched once and filtered locally."""
+def fetch_arbeitnow(profile, page: int = 1, **_) -> list[dict]:
+    """Arbeitnow has no search option, so recent pages are fetched and filtered locally.
+    Search page N reads Arbeitnow's pages (N-1)*2+1 and N*2, so scrolling goes further back in time."""
     jobs: list[dict] = []
     seen: set[str] = set()
-    for page in range(1, ARBEITNOW_PAGES + 1):
+    first = (page - 1) * ARBEITNOW_PAGES + 1
+    for number in range(first, first + ARBEITNOW_PAGES):
         try:
-            batch = _cached(("arbeitnow", page), lambda p=page: _arbeitnow_page(p))
+            batch = _cached(("arbeitnow", number), lambda p=number: _arbeitnow_page(p))
         except httpx.HTTPError:
-            if page == 1:
+            if number == first:
                 raise                      # nothing at all: report the source as unavailable
-            logger.warning("Arbeitnow page %s failed; using the pages already fetched", page)
+            logger.warning("Arbeitnow page %s failed; using the pages already fetched", number)
             break
         for job in batch:                  # pages can overlap when new listings arrive between requests
             if job["source_id"] not in seen:
@@ -152,7 +155,7 @@ def fetch_arbeitnow(profile, **_) -> list[dict]:
 SOURCES = {}   # filled in below, after every fetcher is defined
 
 # Sources that already filter by place on their own side, so the local location check is skipped.
-SERVER_FILTERED = {"adzuna"}
+SERVER_FILTERED = {"adzuna", "jsearch"}
 
 
 class SourceNotConfigured(Exception):
@@ -162,7 +165,11 @@ class SourceNotConfigured(Exception):
 # ---------------------------------------------------------------------- Adzuna
 # Adzuna is a licensed job-search API with an India index. It needs a free key (see .env.example).
 ADZUNA_RESULTS = 50
-_CURRENCY = {"in": "INR ", "gb": "GBP ", "us": "USD ", "au": "AUD ", "ca": "CAD ", "sg": "SGD "}
+_CURRENCY = {
+    "in": "INR ", "gb": "GBP ", "us": "USD ", "au": "AUD ", "ca": "CAD ", "sg": "SGD ", "nz": "NZD ", "ch": "CHF ", "za": "ZAR ",
+    "de": "EUR ", "nl": "EUR ", "fr": "EUR ", "at": "EUR ", "be": "EUR ", "es": "EUR ", "it": "EUR ", "pl": "PLN ", "br": "BRL ", "mx": "MXN ",
+}
+ADZUNA_WORKERS = 8
 _COUNTRY_NAMES = {"india"}
 
 
@@ -188,32 +195,58 @@ def _adzuna_job(item: dict, country: str) -> dict:
         "salary_text": _adzuna_salary(item, country),
         "description": html_to_text(item.get("description") or ""),
         "source": "adzuna",
-        "source_id": str(item.get("id")),
+        "source_id": f"{country}:{item.get('id')}",
         "tags": [],
         "posted_at": item.get("created"),
     }
 
 
-def _adzuna_request(country: str, app_id: str, app_key: str, term: str, where: str | None) -> list[dict]:
+def _adzuna_request(country: str, app_id: str, app_key: str, term: str, where: str | None, page: int = 1) -> list[dict]:
     params = {"app_id": app_id, "app_key": app_key, "what": term, "results_per_page": ADZUNA_RESULTS, "content-type": "application/json"}
     if where:
         params["where"] = where
-    response = httpx.get(f"https://api.adzuna.com/v1/api/jobs/{country}/search/1", params=params, headers=HEADERS, timeout=TIMEOUT)
+    response = httpx.get(f"https://api.adzuna.com/v1/api/jobs/{country}/search/{page}", params=params, headers=HEADERS, timeout=TIMEOUT)
     response.raise_for_status()
     return [_adzuna_job(item, country) for item in response.json().get("results", [])]
 
 
-def fetch_adzuna(profile, location=None, **_) -> list[dict]:
+def _adzuna_worldwide(profile, settings, home: str, page: int = 1) -> list[dict]:
+    """No place typed: search every country in ADZUNA_GLOBAL_COUNTRIES at once, using the most specific phrase."""
+    countries = [c.strip().lower() for c in (settings.adzuna_global_countries or "").split(",") if c.strip()] or [home]
+    term = profile.search_terms[0]
+
+    def one(country: str):
+        try:
+            return _cached(("adzuna", country, term, None, page), lambda: _adzuna_request(country, settings.adzuna_app_id, settings.adzuna_app_key, term, None, page))
+        except httpx.HTTPError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=ADZUNA_WORKERS) as pool:
+        results = list(pool.map(one, countries))
+    failures = [r for r in results if isinstance(r, httpx.HTTPError)]
+    if failures and len(failures) == len(countries):
+        raise failures[0]
+    jobs: dict[str, dict] = {}
+    for result in results:
+        if not isinstance(result, httpx.HTTPError):
+            for job in result:
+                jobs.setdefault(job["source_id"], job)
+    return list(jobs.values())
+
+
+def fetch_adzuna(profile, location=None, page: int = 1, **_) -> list[dict]:
     settings = get_settings()
     if not (settings.adzuna_app_id and settings.adzuna_app_key):
         raise SourceNotConfigured("not set up: add ADZUNA_APP_ID and ADZUNA_APP_KEY to server/.env, then restart the server. Get a free key at developer.adzuna.com")
     country = (settings.adzuna_country or "in").lower()
     where = None if (location or "").strip().lower() in _COUNTRY_NAMES else ((location or "").strip() or None)
+    if not (location or "").strip():
+        return _adzuna_worldwide(profile, settings, country, page)
     jobs: dict[str, dict] = {}
     failures: list[httpx.HTTPError] = []
     for term in profile.search_terms:
         try:
-            batch = _cached(("adzuna", country, term, where), lambda t=term: _adzuna_request(country, settings.adzuna_app_id, settings.adzuna_app_key, t, where))
+            batch = _cached(("adzuna", country, term, where, page), lambda t=term: _adzuna_request(country, settings.adzuna_app_id, settings.adzuna_app_key, t, where, page))
         except httpx.HTTPError as exc:
             failures.append(exc)
             continue
@@ -375,7 +408,109 @@ class CompanyFeedsMissing(Exception):
         self.jobs, self.names = jobs, names
 
 
-SOURCES.update({"remotive": fetch_remotive, "arbeitnow": fetch_arbeitnow, "adzuna": fetch_adzuna, "company": fetch_company_pages})
+# ---------------------------------------------------------------------- MNC career pages
+# A ready-made list of multinational companies that publish openings through Greenhouse, Lever or Ashby.
+# It is a starting point: edit it freely. A name with no public feed is skipped quietly, because a
+# preset should not fill the screen with warnings. Many large firms (Microsoft, Google, Amazon, TCS,
+# Infosys, Accenture) run private careers portals with no public feed, so they cannot be read this way.
+MNC_PRESET = (
+    "Stripe", "Databricks", "MongoDB", "Cloudflare", "Datadog", "Twilio", "Okta", "Elastic", "GitLab", "Coinbase",
+    "Atlassian", "Rubrik", "Confluent", "Fivetran", "Zscaler", "Samsara", "Nutanix", "Snowflake", "HashiCorp", "New Relic",
+)
+MNC_WORKERS = 8
+
+
+def fetch_mnc_pages(profile, **_) -> list[dict]:
+    entries = [p for p in (parse_company(name) for name in MNC_PRESET) if p]
+
+    def one(entry):
+        ats, slug, display = entry
+        try:
+            return _company_jobs(ats, slug, display)
+        except httpx.HTTPError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=MNC_WORKERS) as pool:
+        results = list(pool.map(one, entries))
+    jobs: list[dict] = []
+    failures: list[httpx.HTTPError] = []
+    for result in results:
+        if isinstance(result, httpx.HTTPError):
+            failures.append(result)
+        elif result:
+            jobs.extend(result)
+    if failures and len(failures) == len(entries):
+        raise failures[0]
+    reachable = sum(1 for r in results if r is not None and not isinstance(r, httpx.HTTPError))
+    logger.info("MNC career pages: %s of %s feeds found, %s listings", reachable, len(entries), len(jobs))
+    return jobs
+
+
+# ---------------------------------------------------------------------- JSearch (Google for Jobs)
+# JSearch is a licensed API (via RapidAPI) that returns listings Google for Jobs collects from many
+# boards, such as LinkedIn and Indeed. Each result keeps the name of the site it was posted on.
+# It needs a RapidAPI key, and the free plan has a small monthly allowance, so one request is made per search.
+_JSEARCH_TYPES = {"FULLTIME": "Full-time", "PARTTIME": "Part-time", "CONTRACTOR": "Contract", "INTERN": "Internship"}
+
+
+def _jsearch_salary(item: dict) -> str | None:
+    low, high = item.get("job_min_salary"), item.get("job_max_salary")
+    if not low and not high:
+        return None
+    amount = f"{int(low):,}-{int(high):,}" if low and high and int(low) != int(high) else f"{int(low or high):,}"
+    period = (item.get("job_salary_period") or "").lower()
+    return f"{item.get('job_salary_currency') or ''} {amount}".strip() + (f" per {period}" if period else "")
+
+
+def _jsearch_job(item: dict) -> dict:
+    publisher = item.get("job_publisher")
+    return {
+        "title": item.get("job_title") or "",
+        "company": item.get("employer_name") or "",
+        "location": ", ".join(p for p in (item.get("job_city"), item.get("job_state"), item.get("job_country")) if p),
+        "remote": bool(item.get("job_is_remote")),
+        "job_type": _JSEARCH_TYPES.get(item.get("job_employment_type") or ""),
+        "url": item.get("job_apply_link"),
+        "salary_text": _jsearch_salary(item),
+        "description": html_to_text(item.get("job_description") or ""),
+        "source": "jsearch",
+        "source_id": str(item.get("job_id")),
+        "tags": [f"via {publisher}"] if publisher else [],
+        "posted_at": item.get("job_posted_at_datetime_utc"),
+    }
+
+
+def _jsearch_request(key: str, country: str, term: str, location: str | None, page: int = 1) -> list[dict]:
+    response = httpx.get(
+        "https://jsearch.p.rapidapi.com/search",
+        params={"query": f"{term} in {location}" if location else term, "page": page, "num_pages": 1, "country": country, "date_posted": "month"},
+        headers={**HEADERS, "X-RapidAPI-Key": key, "X-RapidAPI-Host": "jsearch.p.rapidapi.com"},
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    return [_jsearch_job(item) for item in response.json().get("data") or []]
+
+
+def fetch_jsearch(profile, location=None, page: int = 1, **_) -> list[dict]:
+    settings = get_settings()
+    if not settings.rapidapi_key:
+        raise SourceNotConfigured("not set up: add RAPIDAPI_KEY to server/.env, then restart the server. Subscribe to the JSearch API on rapidapi.com")
+    country = (settings.jsearch_country or "in").lower()
+    place = (location or "").strip() or None
+    key = settings.rapidapi_key
+    return _cached(("jsearch", country, profile.search_terms[0], place, page), lambda: _jsearch_request(key, country, profile.search_terms[0], place, page))
+
+
+SOURCES.update(
+    {
+        "remotive": fetch_remotive,
+        "arbeitnow": fetch_arbeitnow,
+        "adzuna": fetch_adzuna,
+        "jsearch": fetch_jsearch,
+        "mnc": fetch_mnc_pages,
+        "company": fetch_company_pages,
+    }
+)
 
 
 # ---------------------------------------------------------------------- shared
@@ -401,13 +536,26 @@ def _location_ok(job: dict, location: str | None) -> bool:
     return bool(job.get("remote"))
 
 
-def discover(query: str, location: str | None, limit: int, sources: list[str], companies: list[str] | None = None) -> tuple[list[dict], dict[str, str], dict]:
-    """Return (jobs, errors_by_source, stats). Jobs are relevant to the query and sorted best first."""
+# Sources that have a real "next page" on their side, and how many results a full page holds. For these,
+# search page N asks the source for its page N. Every other source hands over everything it has once, and
+# the ranked matches are given out in slices of `limit`.
+API_PAGED = {"adzuna": 50, "jsearch": 10, "arbeitnow": 100}
+MAX_PAGE = 10
+
+
+def discover(
+    query: str, location: str | None, limit: int, sources: list[str], companies: list[str] | None = None, page: int = 1
+) -> tuple[list[dict], dict[str, str], dict]:
+    """Return (jobs, errors_by_source, stats) for one page of results. stats["has_more"] says whether a later
+    page may hold more. Jobs are relevant to the query and sorted best first."""
+    page = max(1, min(int(page), MAX_PAGE))
     profile = parse_query(query, location)
     stats = {
         "considered": 0,
         "hidden": 0,
         "too_generic": profile.empty,
+        "has_more": False,
+        "page": page,
         "searched_for": {"skills": profile.skills, "role": profile.role_words, "terms": profile.search_terms},
     }
     errors: dict[str, str] = {}
@@ -417,7 +565,7 @@ def discover(query: str, location: str | None, limit: int, sources: list[str], c
     kept: list[dict] = []
     for name in sources:
         try:
-            candidates = SOURCES[name](profile, location=location, companies=companies)
+            candidates = SOURCES[name](profile, location=location, companies=companies, page=page)
         except CompanyFeedsMissing as exc:
             candidates = exc.jobs                     # keep what was found, and say which companies had no feed
             errors[name] = f"no public careers feed found for: {', '.join(exc.names)}. Use Add job to paste their postings"
@@ -445,7 +593,15 @@ def discover(query: str, location: str | None, limit: int, sources: list[str], c
 
         relevant.sort(key=lambda j: j.get("posted_at") or "", reverse=True)      # newest first...
         relevant.sort(key=lambda j: j["relevance"], reverse=True)                 # ...then best match first (stable)
-        kept.extend(relevant[:limit])
+        if name in API_PAGED:
+            kept.extend(relevant)                                                 # the source already moved on to its page
+            if len(candidates) >= API_PAGED[name]:
+                stats["has_more"] = True
+        else:
+            start = (page - 1) * limit
+            kept.extend(relevant[start:start + limit])
+            if len(relevant) > start + limit:
+                stats["has_more"] = True
 
     kept.sort(key=lambda j: j["relevance"], reverse=True)
     return kept, errors, stats
